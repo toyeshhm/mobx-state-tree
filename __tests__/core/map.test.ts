@@ -565,6 +565,102 @@ test("#1131 - put with optional identifier", () => {
     expect(val.value).toBe("hi")
 })
 
+describe("#1874 - put with optional identifier and references", () => {
+    const createStore = (onInvalidated: (invalidId: string) => void) => {
+        const User = types.model("User", { id: types.identifier })
+        const Todo = types.model("Todo", {
+            id: types.optional(types.identifier, () => "generated"),
+            assignedUsers: types.array(
+                types.safeReference(User, {
+                    acceptsUndefined: false,
+                    onInvalidated: ev => onInvalidated(String(ev.invalidId))
+                })
+            ),
+            primaryAssignedUser: types.reference(User, {
+                onInvalidated: ev => onInvalidated(String(ev.invalidId))
+            })
+        })
+        const store = types
+            .model("Store", { todos: types.map(Todo), users: types.map(User) })
+            .create({ users: { u1: { id: "u1" }, u2: { id: "u2" } } })
+        unprotect(store)
+        return store
+    }
+
+    test("does not invalidate references that resolve in the tree", () => {
+        const invalidIds: string[] = []
+        const store = createStore(id => invalidIds.push(id))
+
+        const todo = store.todos.put({ assignedUsers: ["u1", "u2"], primaryAssignedUser: "u2" })
+
+        expect(invalidIds).toEqual([])
+        expect(todo.id).toBe("generated")
+        expect(todo.assignedUsers.map(user => user.id)).toEqual(["u1", "u2"])
+        expect(todo.primaryAssignedUser.id).toBe("u2")
+        expect(getSnapshot(store.todos).generated.assignedUsers).toEqual(["u1", "u2"])
+    })
+
+    test("still invalidates a reference whose target is missing", () => {
+        const invalidIds: string[] = []
+        const store = createStore(id => invalidIds.push(id))
+
+        store.todos.put({ assignedUsers: ["u1"], primaryAssignedUser: "missing" })
+        store.todos.get("generated")!.assignedUsers.length
+
+        expect(invalidIds).toEqual(["missing"])
+    })
+
+    test("applies a model post-processor once", () => {
+        const Item = types
+            .model("Item", { id: types.optional(types.identifier, () => "generated"), count: 1 })
+            .postProcessSnapshot(snapshot => ({ ...snapshot, count: snapshot.count + 1 }))
+        const items = types.map(Item).create()
+        unprotect(items)
+
+        items.put({})
+
+        expect(getSnapshot(items).generated.count).toBe(2)
+    })
+
+    test("keeps the identifier of a model whose pre-processor generates it", () => {
+        let nextId = 0
+        const Item = types
+            .model("Item", { id: types.identifier })
+            .preProcessSnapshot(snapshot => ({ id: `generated-${++nextId}` }))
+        const items = types.map(Item).create()
+        unprotect(items)
+
+        const item = items.put({} as any)
+
+        expect(Array.from(items.keys())).toEqual([item.id])
+    })
+
+    test("creates a child with a snapshot post-processor once", () => {
+        let created = 0
+        const Item = types.snapshotProcessor(
+            types
+                .model("Item", {
+                    id: types.optional(types.identifier, () => "generated"),
+                    value: "hi"
+                })
+                .actions(() => ({
+                    afterCreate() {
+                        created++
+                    }
+                })),
+            { postProcessor: snapshot => ({ ...snapshot, value: snapshot.value.toUpperCase() }) }
+        )
+        const items = types.map(Item).create()
+        unprotect(items)
+
+        const item = items.put({})
+
+        expect(created).toBe(1)
+        expect(item.id).toBe("generated")
+        expect(getSnapshot(items).generated.value).toBe("HI")
+    })
+})
+
 /**
  * This test exercises the TypeScript types fo `MSTMap`, to ensure that our typings stay consistent. In PR #2072,
  * we changed from accepting `[string, any][] | IKeyValueMap<any> | Map<string, any> | undefined,` in `initialdata`

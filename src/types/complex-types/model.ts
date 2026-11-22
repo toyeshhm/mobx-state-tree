@@ -426,7 +426,7 @@ export class ModelType<
     public readonly initializers!: ((instance: any) => any)[]
     public readonly properties!: PROPS
 
-    private preProcessor!: (snapshot: any) => any | undefined
+    preProcessor!: (snapshot: any) => any | undefined
     private postProcessor!: (snapshot: any) => any | undefined
     private readonly propertyNames: string[]
 

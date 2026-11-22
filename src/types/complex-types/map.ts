@@ -179,10 +179,26 @@ class MSTMap<IT extends IAnyType> extends ObservableMap<string, any> {
             const idAttr = mapType.mapIdentifierAttribute!
             const id = (value as any)[idAttr]
             if (!isValidIdentifier(id)) {
-                // try again but this time after creating a node for the value
-                // since it might be an optional identifier
-                const newNode = this.put(mapType.getChildType().create(value, mapNode.environment))
-                return this.put(getSnapshot(newNode))
+                // it might be an optional identifier, so create a node for the value to get it
+                const childType = mapType.getChildType()
+                typecheckInternal(childType, value)
+                const newNode = childType.instantiate(
+                    null,
+                    "",
+                    mapNode.environment,
+                    value
+                ) as AnyObjectNode
+                // finalizing that node outside this tree would invalidate references that only
+                // resolve once it is attached, so store the value with the identifier instead
+                if (
+                    newNode.type instanceof ModelType &&
+                    !newNode.type.preProcessor &&
+                    !(childType.flags & TypeFlags.SnapshotProcessor)
+                ) {
+                    return this.put({ ...value, [idAttr]: newNode.unnormalizedIdentifier })
+                }
+                // a pre-processor could discard that identifier, so attach the node itself
+                return this.put(getSnapshot(this.put(newNode.value)))
             }
             const key = normalizeIdentifier(id)
             this.set(key, value)
