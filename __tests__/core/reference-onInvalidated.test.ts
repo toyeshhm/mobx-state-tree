@@ -10,6 +10,7 @@ import {
     applySnapshot,
     clone,
     destroy,
+    detach,
     flow,
     addMiddleware
 } from "../../src"
@@ -646,4 +647,30 @@ test("#1275 - removing an object from a map should result in the snapshot of ref
 
     destroy(thing.items.get("bb")!)
     expect(getSnapshot(thing.refs)).toEqual(["a", "c"])
+})
+
+test("#1458 - destroying a detached subtree should not invalidate a safe reference that now points to a new node with the same id", () => {
+    const Item = types.model({ id: types.identifier })
+    const Group = types.model({ items: types.array(Item) })
+    const Store = types.model({
+        group: types.maybe(Group),
+        ref: types.safeReference(Item)
+    })
+
+    const store = Store.create({ group: { items: [{ id: "a" }] }, ref: "a" })
+    unprotect(store)
+    const oldItem = store.ref!
+
+    const oldGroup = detach(store.group!)
+    store.group = Group.create({ items: [{ id: "a" }] })
+    const newItem = store.ref!
+    expect(newItem).toBe(store.group.items[0])
+    expect(newItem).not.toBe(oldItem)
+
+    destroy(oldGroup)
+    expect(store.ref).toBe(newItem)
+
+    // the reference is still watching the new target
+    destroy(newItem)
+    expect(store.ref).toBeUndefined()
 })

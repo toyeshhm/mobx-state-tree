@@ -32,7 +32,8 @@ import {
     isType,
     type IAnyModelType,
     getCurrentActionContext,
-    setImmediateWithFallback
+    setImmediateWithFallback,
+    tryReference
 } from "../../internal"
 
 export type OnReferenceInvalidatedEvent<STN extends IAnyStateTreeNode> = {
@@ -221,7 +222,8 @@ export abstract class BaseReferenceType<IT extends IAnyComplexType> extends Simp
 
     private addTargetNodeWatcher(
         storedRefNode: this["N"],
-        referenceId: ReferenceIdentifier
+        referenceId: ReferenceIdentifier,
+        rewatch: () => void
     ): IDisposer | undefined {
         // this will make sure the target node becomes created
         const refTargetValue = this.getValue(storedRefNode)
@@ -233,6 +235,13 @@ export abstract class BaseReferenceType<IT extends IAnyComplexType> extends Simp
         const hookHandler = (_: AnyNode, refTargetNodeHook: Hook) => {
             const cause = getInvalidationCause(refTargetNodeHook)
             if (!cause) {
+                return
+            }
+            // the target may have left the tree with a detached ancestor (which fires no hook on it)
+            // while the reference now resolves to another node with the same id, so watch that one instead
+            const currentTargetValue = tryReference(() => this.getValue(storedRefNode))
+            if (currentTargetValue && getStateTreeNode(currentTargetValue) !== refTargetNode) {
+                rewatch()
                 return
             }
             this.fireInvalidated(cause, storedRefNode, referenceId, refTargetNode)
@@ -327,7 +336,8 @@ export abstract class BaseReferenceType<IT extends IAnyComplexType> extends Simp
                 } else {
                     onRefTargetDestroyedHookDisposer = this.addTargetNodeWatcher(
                         storedRefNode,
-                        identifier
+                        identifier,
+                        () => startWatching(false)
                     )
                 }
             }
